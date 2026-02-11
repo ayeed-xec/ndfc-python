@@ -364,10 +364,7 @@ class Sender:
         self.logged_in = "Pending"
         self.path = "/login"
         self.get_url()
-        payload = {}
-        payload["userName"] = self.username
-        payload["userPasswd"] = self.password
-        payload["domain"] = self.domain
+        payload = self.make_login_payload()
         self.payload = copy.copy(payload)
         headers = {}
         headers["Content-Type"] = "application/json"
@@ -386,15 +383,39 @@ class Sender:
         msg += "ENTERED"
         self.log.debug(msg)
         try:
-            self.token = self.response["DATA"]["jwttoken"]
-            self.jwttoken = self.response["DATA"]["jwttoken"]
-            self.rbac = self.response["DATA"]["rbac"]
+            response_data = self.response["DATA"]
+            auth_token = self.extract_auth_token(response_data)
+            if auth_token is None:
+                raise KeyError("token")
+            self.token = auth_token
+            self.jwttoken = auth_token
+            self.rbac = response_data.get("rbac")
         except KeyError as error:
             msg = f"{self.class_name}.{method_name}: "
             msg += "Unable to parse token from response: "
             msg += f"{self.response}"
             self.log.debug(msg)
             raise ValueError(msg) from error
+
+    def extract_auth_token(self, response_data):
+        """Extract token from known auth response formats."""
+        if not isinstance(response_data, dict):
+            return None
+        for key in ("jwttoken", "token", "accessToken"):
+            value = response_data.get(key)
+            if value:
+                return value
+        return None
+
+    def make_login_payload(self):
+        """Return login payload supporting both legacy and modern field names."""
+        return {
+            "domain": self.domain,
+            "username": self.username,
+            "password": self.password,
+            "userName": self.username,
+            "userPasswd": self.password,
+        }
 
     def refresh_login(self):
         """
@@ -406,10 +427,7 @@ class Sender:
         self.log.debug(msg)
         self.path = "/refresh"
         self.get_url()
-        payload = {}
-        payload["userName"] = self.username
-        payload["userPasswd"] = self.password
-        payload["domain"] = self.domain
+        payload = self.make_login_payload()
         self.payload = payload
         headers = {}
         headers["Content-Type"] = "application/json"

@@ -103,10 +103,7 @@ class NDFC:
                 self.log.debug(msg)
                 sys.exit(1)
         urllib3.disable_warnings()
-        payload = {}
-        payload["userName"] = self.username
-        payload["userPasswd"] = self.password
-        payload["domain"] = self.domain
+        payload = self._make_login_payload()
         headers = {}
         headers["Content-Type"] = "application/json"
         headers["Connection"] = "keep-alive"
@@ -119,15 +116,37 @@ class NDFC:
             verify=False,
         )
         response = json.loads(self.response.text)
-        if "jwttoken" not in response:
+        auth_token = self._extract_auth_token(response)
+        if auth_token is None:
             msg = f"{self.class_name}.{method_name}: "
-            msg += "Exiting. Response missing jwttoken in response. "
+            msg += "Exiting. Response missing token in response. "
             msg += "Check password or username? "
             msg += f"Verb: POST, Path: {self.url_login}"
             self.log.error(msg)
             sys.exit(1)
-        self.auth_token = response["jwttoken"]
+        self.auth_token = auth_token
         self.bearer_token = f"Bearer {self.auth_token}"
+
+    def _extract_auth_token(self, response):
+        """Return an auth token from either legacy or modern login payloads."""
+        if not isinstance(response, dict):
+            return None
+        for key in ("jwttoken", "token", "accessToken"):
+            value = response.get(key)
+            if value:
+                return value
+        return None
+
+    def _make_login_payload(self):
+        """Return a login payload compatible with older and newer ND APIs."""
+        return {
+            "domain": self.domain,
+            "username": self.username,
+            "password": self.password,
+            # Legacy key names retained for older controller versions.
+            "userName": self.username,
+            "userPasswd": self.password,
+        }
 
     def make_headers(self):
         """

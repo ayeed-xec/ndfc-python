@@ -103,20 +103,24 @@ class NDFC:
                 self.log.debug(msg)
                 sys.exit(1)
         urllib3.disable_warnings()
-        payload = self._make_login_payload()
         headers = {}
         headers["Content-Type"] = "application/json"
         headers["Connection"] = "keep-alive"
 
-        self.response = requests.post(
-            self.url_login,
-            headers=headers,
-            data=json.dumps(payload),
-            timeout=self.request_timeout,
-            verify=False,
-        )
-        response = json.loads(self.response.text)
-        auth_token = self._extract_auth_token(response)
+        auth_token = None
+        for payload in self._iter_login_payloads():
+            self.response = requests.post(
+                self.url_login,
+                headers=headers,
+                data=json.dumps(payload),
+                timeout=self.request_timeout,
+                verify=False,
+            )
+            response = json.loads(self.response.text)
+            auth_token = self._extract_auth_token(response)
+            if auth_token is not None:
+                break
+
         if auth_token is None:
             msg = f"{self.class_name}.{method_name}: "
             msg += "Exiting. Response missing token in response. "
@@ -137,13 +141,15 @@ class NDFC:
                 return value
         return None
 
-    def _make_login_payload(self):
-        """Return a login payload compatible with older and newer ND APIs."""
-        return {
+    def _iter_login_payloads(self):
+        """Yield likely login payload variants, modern first then legacy."""
+        yield {
             "domain": self.domain,
             "username": self.username,
             "password": self.password,
-            # Legacy key names retained for older controller versions.
+        }
+        yield {
+            "domain": self.domain,
             "userName": self.username,
             "userPasswd": self.password,
         }

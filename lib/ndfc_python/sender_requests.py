@@ -364,14 +364,27 @@ class Sender:
         self.logged_in = "Pending"
         self.path = "/login"
         self.get_url()
-        payload = self.make_login_payload()
-        self.payload = copy.copy(payload)
         headers = {}
         headers["Content-Type"] = "application/json"
         self.headers = copy.copy(headers)
         self.verb = "POST"
-        self.commit()
-        self.update_token()
+
+        auth_token = None
+        for payload in self.iter_login_payloads():
+            self.payload = copy.copy(payload)
+            self.commit()
+            try:
+                self.update_token()
+            except ValueError:
+                continue
+            auth_token = self.token
+            break
+
+        if auth_token is None:
+            method_name = inspect.stack()[0][3]
+            msg = f"{self.class_name}.{method_name}: "
+            msg += "Unable to parse token from login response."
+            raise ValueError(msg)
         self.logged_in = True
 
     def update_token(self):
@@ -407,12 +420,15 @@ class Sender:
                 return value
         return None
 
-    def make_login_payload(self):
-        """Return login payload supporting both legacy and modern field names."""
-        return {
+    def iter_login_payloads(self):
+        """Yield likely login payload variants, modern first then legacy."""
+        yield {
             "domain": self.domain,
             "username": self.username,
             "password": self.password,
+        }
+        yield {
+            "domain": self.domain,
             "userName": self.username,
             "userPasswd": self.password,
         }
@@ -427,15 +443,26 @@ class Sender:
         self.log.debug(msg)
         self.path = "/refresh"
         self.get_url()
-        payload = self.make_login_payload()
-        self.payload = payload
-        headers = {}
-        headers["Content-Type"] = "application/json"
-        headers["Cookie"] = f"AuthCookie={self.jwttoken}"
-        headers["Authorization"] = self.token
-        self.headers = headers
-        self.commit()
-        self.update_token()
+        auth_token = None
+        for payload in self.iter_login_payloads():
+            self.payload = payload
+            headers = {}
+            headers["Content-Type"] = "application/json"
+            headers["Cookie"] = f"AuthCookie={self.jwttoken}"
+            headers["Authorization"] = self.token
+            self.headers = headers
+            self.commit()
+            try:
+                self.update_token()
+            except ValueError:
+                continue
+            auth_token = self.token
+            break
+
+        if auth_token is None:
+            msg = f"{self.class_name}.{method_name}: "
+            msg += "Unable to parse token from refresh response."
+            raise ValueError(msg)
 
     @property
     def domain(self):

@@ -364,17 +364,27 @@ class Sender:
         self.logged_in = "Pending"
         self.path = "/login"
         self.get_url()
-        payload = {}
-        payload["userName"] = self.username
-        payload["userPasswd"] = self.password
-        payload["domain"] = self.domain
-        self.payload = copy.copy(payload)
         headers = {}
         headers["Content-Type"] = "application/json"
         self.headers = copy.copy(headers)
         self.verb = "POST"
-        self.commit()
-        self.update_token()
+
+        auth_token = None
+        for payload in self.iter_login_payloads():
+            self.payload = copy.copy(payload)
+            self.commit()
+            try:
+                self.update_token()
+            except ValueError:
+                continue
+            auth_token = self.token
+            break
+
+        if auth_token is None:
+            method_name = inspect.stack()[0][3]
+            msg = f"{self.class_name}.{method_name}: "
+            msg += "Unable to parse token from login response."
+            raise ValueError(msg)
         self.logged_in = True
 
     def update_token(self):
@@ -386,15 +396,42 @@ class Sender:
         msg += "ENTERED"
         self.log.debug(msg)
         try:
-            self.token = self.response["DATA"]["jwttoken"]
-            self.jwttoken = self.response["DATA"]["jwttoken"]
-            self.rbac = self.response["DATA"]["rbac"]
+            response_data = self.response["DATA"]
+            auth_token = self.extract_auth_token(response_data)
+            if auth_token is None:
+                raise KeyError("token")
+            self.token = auth_token
+            self.jwttoken = auth_token
+            self.rbac = response_data.get("rbac")
         except KeyError as error:
             msg = f"{self.class_name}.{method_name}: "
             msg += "Unable to parse token from response: "
             msg += f"{self.response}"
             self.log.debug(msg)
             raise ValueError(msg) from error
+
+    def extract_auth_token(self, response_data):
+        """Extract token from known auth response formats."""
+        if not isinstance(response_data, dict):
+            return None
+        for key in ("jwttoken", "token", "accessToken"):
+            value = response_data.get(key)
+            if value:
+                return value
+        return None
+
+    def iter_login_payloads(self):
+        """Yield likely login payload variants, modern first then legacy."""
+        yield {
+            "domain": self.domain,
+            "username": self.username,
+            "password": self.password,
+        }
+        yield {
+            "domain": self.domain,
+            "userName": self.username,
+            "userPasswd": self.password,
+        }
 
     def refresh_login(self):
         """
@@ -406,18 +443,26 @@ class Sender:
         self.log.debug(msg)
         self.path = "/refresh"
         self.get_url()
-        payload = {}
-        payload["userName"] = self.username
-        payload["userPasswd"] = self.password
-        payload["domain"] = self.domain
-        self.payload = payload
-        headers = {}
-        headers["Content-Type"] = "application/json"
-        headers["Cookie"] = f"AuthCookie={self.jwttoken}"
-        headers["Authorization"] = self.token
-        self.headers = headers
-        self.commit()
-        self.update_token()
+        auth_token = None
+        for payload in self.iter_login_payloads():
+            self.payload = payload
+            headers = {}
+            headers["Content-Type"] = "application/json"
+            headers["Cookie"] = f"AuthCookie={self.jwttoken}"
+            headers["Authorization"] = self.token
+            self.headers = headers
+            self.commit()
+            try:
+                self.update_token()
+            except ValueError:
+                continue
+            auth_token = self.token
+            break
+
+        if auth_token is None:
+            msg = f"{self.class_name}.{method_name}: "
+            msg += "Unable to parse token from refresh response."
+            raise ValueError(msg)
 
     @property
     def domain(self):

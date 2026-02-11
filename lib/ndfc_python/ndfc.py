@@ -103,31 +103,56 @@ class NDFC:
                 self.log.debug(msg)
                 sys.exit(1)
         urllib3.disable_warnings()
-        payload = {}
-        payload["userName"] = self.username
-        payload["userPasswd"] = self.password
-        payload["domain"] = self.domain
         headers = {}
         headers["Content-Type"] = "application/json"
         headers["Connection"] = "keep-alive"
 
-        self.response = requests.post(
-            self.url_login,
-            headers=headers,
-            data=json.dumps(payload),
-            timeout=self.request_timeout,
-            verify=False,
-        )
-        response = json.loads(self.response.text)
-        if "jwttoken" not in response:
+        auth_token = None
+        for payload in self._iter_login_payloads():
+            self.response = requests.post(
+                self.url_login,
+                headers=headers,
+                data=json.dumps(payload),
+                timeout=self.request_timeout,
+                verify=False,
+            )
+            response = json.loads(self.response.text)
+            auth_token = self._extract_auth_token(response)
+            if auth_token is not None:
+                break
+
+        if auth_token is None:
             msg = f"{self.class_name}.{method_name}: "
-            msg += "Exiting. Response missing jwttoken in response. "
+            msg += "Exiting. Response missing token in response. "
             msg += "Check password or username? "
             msg += f"Verb: POST, Path: {self.url_login}"
             self.log.error(msg)
             sys.exit(1)
-        self.auth_token = response["jwttoken"]
+        self.auth_token = auth_token
         self.bearer_token = f"Bearer {self.auth_token}"
+
+    def _extract_auth_token(self, response):
+        """Return an auth token from either legacy or modern login payloads."""
+        if not isinstance(response, dict):
+            return None
+        for key in ("jwttoken", "token", "accessToken"):
+            value = response.get(key)
+            if value:
+                return value
+        return None
+
+    def _iter_login_payloads(self):
+        """Yield likely login payload variants, modern first then legacy."""
+        yield {
+            "domain": self.domain,
+            "username": self.username,
+            "password": self.password,
+        }
+        yield {
+            "domain": self.domain,
+            "userName": self.username,
+            "userPasswd": self.password,
+        }
 
     def make_headers(self):
         """
